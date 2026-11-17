@@ -46,6 +46,12 @@ desktop.ini
 android/
 www/
 
+# ===== Android 原生工程构建产物 =====
+android-native/.gradle/
+android-native/.kotlin/
+android-native/app/build/
+android-native/local.properties
+
 # ===== 截图 =====
 截图/
 tools/*.png

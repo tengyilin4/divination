@@ -8,6 +8,14 @@
 
 ▶️ [演示视频](docs/demo.mp4)（约 2 分 09 秒）
 
+## 📱 安卓原生客户端
+
+除 Web 端外，另有 **Kotlin + Jetpack Compose** 写的安卓原生 App（非 WebView 套壳），复用同一套 Flask 后端。
+
+- 源码：`android-native/`
+- 安装包：`dist/观象-v2.0.1.apk`（已签名，6.2 MB）
+- 完整说明（安装、连后端、录屏脚本、面试话术）：[ANDROID-NATIVE.md](ANDROID-NATIVE.md)
+
 ## ✨ 功能特性
 
 | 模块 | 功能 | AI 能力 |

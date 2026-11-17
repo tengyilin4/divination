@@ -12,6 +12,7 @@ import time
 import os
 import hashlib
 import random
+import subprocess
 from datetime import datetime, timedelta, timezone
 
 from models import (
@@ -319,6 +320,59 @@ def bazi_calc():
         return jsonify({"success": False, "error": f"日期无效：{e}"}), 400
 
     return jsonify({"success": True, "data": result})
+
+
+# ==================== 紫微斗数排盘 ====================
+ZIWEI_BRIDGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ziwei_bridge.js")
+
+
+@app.route("/api/ziwei/calc", methods=["POST"])
+@login_required
+def ziwei_calc():
+    """紫微排盘：复用前端同一个 iztro 库，通过 Node 子进程计算"""
+    data = request.get_json()
+    if not data:
+        return jsonify({"success": False, "error": "请求格式错误"}), 400
+
+    try:
+        year = int(data.get("year"))
+        month = int(data.get("month"))
+        day = int(data.get("day"))
+        time_index = int(data.get("time_index", 0))
+        gender = data.get("gender", "male")
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "出生信息格式错误"}), 400
+
+    if not (1900 <= year <= 2100):
+        return jsonify({"success": False, "error": "年份需在 1900-2100 之间"}), 400
+    if not (0 <= time_index <= 12):
+        return jsonify({"success": False, "error": "时辰参数错误"}), 400
+
+    payload = json.dumps({
+        "year": year, "month": month, "day": day,
+        "timeIndex": time_index, "gender": gender,
+    })
+
+    try:
+        proc = subprocess.run(
+            ["node", ZIWEI_BRIDGE],
+            input=payload, capture_output=True, text=True,
+            encoding="utf-8", timeout=20,
+        )
+    except FileNotFoundError:
+        return jsonify({"success": False, "error": "未安装 Node，紫微排盘不可用"}), 500
+    except subprocess.TimeoutExpired:
+        return jsonify({"success": False, "error": "排盘超时"}), 500
+
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return jsonify({"success": False, "error": "排盘失败"}), 500
+
+    try:
+        result = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return jsonify({"success": False, "error": "排盘结果解析失败"}), 500
+
+    return jsonify(result), (200 if result.get("success") else 400)
 
 
 # ==================== AI 代理接口 ====================
