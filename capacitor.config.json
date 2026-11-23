@@ -3,6 +3,6 @@
   "appName": "观象",
   "webDir": "www",
   "server": {
-    "androidScheme": "https"
+    "androidScheme": "http"
   }
 }

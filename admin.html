@@ -80,6 +80,19 @@
     .admin-form textarea { min-height: 80px; resize: vertical; }
     .admin-form-actions { display: flex; gap: 10px; margin-top: 16px; }
     .admin-form-actions button { flex: 1; padding: 11px; border-radius: 10px; font-size: 13px; }
+    .toast-container { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 2000; display: flex; flex-direction: column; gap: 8px; width: calc(100% - 40px); max-width: 360px; }
+    .toast { padding: 11px 16px; border-radius: 12px; font-size: 13px; color: #fff; background: rgba(30,27,46,0.96); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0,0,0,0.35); animation: toast-in .25s ease; }
+    .toast.success { border-color: rgba(34,197,94,0.5); }
+    .toast.error { border-color: rgba(239,68,68,0.5); }
+    @keyframes toast-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+    .user-info-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 14px; }
+    .user-info-item { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+    .user-info-item .k { font-size: 11px; color: var(--text-muted); }
+    .user-info-item .v { font-size: 14px; margin-top: 3px; color: var(--text); }
+    .pw-strength { font-size: 11px; margin-top: 5px; min-height: 14px; color: var(--text-muted); }
+    .pw-strength.ok { color: #22c55e; }
+    .detail-block { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 12px; font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow-y: auto; margin-bottom: 12px; color: var(--text-secondary); }
+    .detail-label { font-size: 12px; color: var(--text-muted); margin: 10px 0 5px; }
   </style>
 </head>
 <body class="admin-body">
@@ -103,12 +116,18 @@
       <div class="admin-tab active" data-panel="dashboard">📊 数据看板</div>
       <div class="admin-tab" data-panel="users">👥 用户管理</div>
       <div class="admin-tab" data-panel="readings">📜 记录管理</div>
+      <div class="admin-tab" data-panel="ai">🤖 AI 调用</div>
+      <div class="admin-tab" data-panel="conversations">💬 会话管理</div>
       <div class="admin-tab" data-panel="dreams">🌙 词条管理</div>
+      <div class="admin-tab" data-panel="security">🔐 登录安全</div>
+      <div class="admin-tab" data-panel="cleanup">🧹 数据清理</div>
+      <div class="admin-tab" data-panel="logs">📋 操作日志</div>
     </div>
 
     <div class="admin-panel active" id="panel-dashboard">
       <div class="stat-grid" id="stat-grid"></div>
       <div class="chart-card"><h4>📈 近 7 日记录趋势</h4><div class="chart" id="chart-trend"></div></div>
+      <div class="chart-card"><h4>👤 近 7 日新增用户</h4><div class="chart" id="chart-users"></div></div>
       <div class="chart-card"><h4>🥧 解读类型分布</h4><div class="chart" id="chart-type"></div></div>
       <div class="chart-card"><h4>🤖 AI 接口调用</h4><div class="chart" id="chart-ai"></div></div>
     </div>
@@ -135,9 +154,35 @@
         </select>
         <input id="reading-search" placeholder="搜索用户或内容" onkeydown="if(event.key==='Enter')loadReadings(1)">
         <button onclick="loadReadings(1)">搜索</button>
+        <button class="admin-btn ghost" onclick="exportReadings()">导出 CSV</button>
       </div>
       <div style="overflow-x:auto;"><table class="admin-table" id="reading-table"></table></div>
       <div class="pager" id="reading-pager"></div>
+    </div>
+
+    <div class="admin-panel" id="panel-ai">
+      <div class="admin-toolbar">
+        <input id="ai-keyword" placeholder="搜索用户名" onkeydown="if(event.key==='Enter')loadAiUsage(1)">
+        <select id="ai-endpoint"><option value="">全部接口</option></select>
+        <select id="ai-days">
+          <option value="">全部时间</option>
+          <option value="7">近 7 天</option>
+          <option value="30">近 30 天</option>
+        </select>
+        <button onclick="loadAiUsage(1)">搜索</button>
+      </div>
+      <div class="stat-grid" id="ai-stat-grid" style="grid-template-columns:repeat(3,1fr);"></div>
+      <div style="overflow-x:auto;"><table class="admin-table" id="ai-table"></table></div>
+      <div class="pager" id="ai-pager"></div>
+    </div>
+
+    <div class="admin-panel" id="panel-conversations">
+      <div class="admin-toolbar">
+        <input id="conv-keyword" placeholder="搜索用户名/标题" onkeydown="if(event.key==='Enter')loadConversations(1)">
+        <button onclick="loadConversations(1)">搜索</button>
+      </div>
+      <div style="overflow-x:auto;"><table class="admin-table" id="conv-table"></table></div>
+      <div class="pager" id="conv-pager"></div>
     </div>
 
     <div class="admin-panel" id="panel-dreams">
@@ -148,6 +193,41 @@
       </div>
       <div style="overflow-x:auto;"><table class="admin-table" id="dream-table"></table></div>
       <div class="pager" id="dream-pager"></div>
+    </div>
+
+    <div class="admin-panel" id="panel-security">
+      <div class="admin-toolbar">
+        <input id="login-keyword" placeholder="搜索用户名" onkeydown="if(event.key==='Enter')loadLoginAttempts(1)">
+        <button onclick="loadLoginAttempts(1)">搜索</button>
+        <button class="admin-btn danger" onclick="clearLoginAttempts()">清空记录</button>
+      </div>
+      <div class="stat-grid" id="login-stat-grid" style="grid-template-columns:repeat(2,1fr);"></div>
+      <div style="overflow-x:auto;"><table class="admin-table" id="login-table"></table></div>
+      <div class="pager" id="login-pager"></div>
+    </div>
+
+    <div class="admin-panel" id="panel-cleanup">
+      <div class="admin-toolbar">
+        <input id="cleanup-keywords" placeholder="用户名关键词（逗号分隔）" value="test,dbg,probe,zw_">
+        <input type="date" id="cleanup-start" title="注册开始日期">
+        <input type="date" id="cleanup-end" title="注册结束日期">
+        <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text-secondary);white-space:nowrap;">
+          <input type="checkbox" id="cleanup-no-readings" style="width:auto;"> 仅无解读记录
+        </label>
+        <button onclick="previewCleanup()">预览</button>
+        <button class="admin-btn danger" onclick="executeCleanup()">执行清理</button>
+      </div>
+      <div id="cleanup-summary" style="font-size:13px;color:var(--text-secondary);margin-bottom:10px;"></div>
+      <div style="overflow-x:auto;"><table class="admin-table" id="cleanup-table"></table></div>
+    </div>
+
+    <div class="admin-panel" id="panel-logs">
+      <div class="admin-toolbar">
+        <input id="log-search" placeholder="搜索操作人/动作/对象" onkeydown="if(event.key==='Enter')loadLogs(1)">
+        <button onclick="loadLogs(1)">搜索</button>
+      </div>
+      <div style="overflow-x:auto;"><table class="admin-table" id="log-table"></table></div>
+      <div class="pager" id="log-pager"></div>
     </div>
   </div>
 </div>
@@ -170,10 +250,87 @@
     </div>
     <div class="admin-form-actions">
       <button class="admin-btn ghost" onclick="closeDreamModal()">取消</button>
-      <button class="admin-btn" onclick="saveDream()">保存</button>
+      <button class="admin-btn" onclick="saveDream(this)">保存</button>
     </div>
   </div>
 </div>
+
+<!-- 用户详情弹窗 -->
+<div class="admin-modal" id="user-modal">
+  <div class="admin-modal-body">
+    <h3>👤 用户详情</h3>
+    <div class="user-info-grid" id="user-info-grid"></div>
+    <h4 style="font-size:13px;margin-bottom:8px;">解读记录</h4>
+    <div style="overflow-x:auto;"><table class="admin-table" id="user-reading-table"></table></div>
+    <div class="pager" id="user-reading-pager"></div>
+    <div class="admin-form-actions">
+      <button class="admin-btn ghost" onclick="closeUserModal()">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 重置密码弹窗 -->
+<div class="admin-modal" id="password-modal">
+  <div class="admin-modal-body">
+    <h3>🔒 重置密码</h3>
+    <div class="admin-form">
+      <label>新密码（至少 8 位，需含字母和数字）</label>
+      <input type="password" id="new-password" oninput="checkPasswordStrength(this.value)">
+      <div class="pw-strength" id="pw-strength"></div>
+      <label>确认新密码</label>
+      <input type="password" id="confirm-password">
+    </div>
+    <div class="admin-form-actions">
+      <button class="admin-btn ghost" onclick="closePasswordModal()">取消</button>
+      <button class="admin-btn" id="reset-pwd-btn" onclick="submitResetPassword()">确认重置</button>
+    </div>
+  </div>
+</div>
+
+<!-- 通用确认弹窗 -->
+<div class="admin-modal" id="confirm-modal">
+  <div class="admin-modal-body">
+    <h3 id="confirm-title">确认操作</h3>
+    <p id="confirm-message" style="font-size:13px;color:var(--text-secondary);line-height:1.6;"></p>
+    <div class="admin-form-actions">
+      <button class="admin-btn ghost" onclick="resolveConfirm(false)">取消</button>
+      <button class="admin-btn danger" id="confirm-ok-btn" onclick="resolveConfirm(true)">确认</button>
+    </div>
+  </div>
+</div>
+
+<!-- 记录详情弹窗 -->
+<div class="admin-modal" id="reading-modal">
+  <div class="admin-modal-body">
+    <h3>📜 记录详情</h3>
+    <div class="user-info-grid" id="reading-info-grid"></div>
+    <div class="detail-label">输入内容</div>
+    <pre class="detail-block" id="reading-input"></pre>
+    <div class="detail-label">AI 结果</div>
+    <pre class="detail-block" id="reading-result"></pre>
+    <div class="admin-form-actions">
+      <button class="admin-btn ghost" onclick="copyReadingResult()">复制结果</button>
+      <button class="admin-btn danger" onclick="deleteReadingFromModal()">删除</button>
+      <button class="admin-btn ghost" onclick="closeReadingModal()">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 会话消息弹窗 -->
+<div class="admin-modal" id="conversation-modal">
+  <div class="admin-modal-body">
+    <h3>💬 会话内容</h3>
+    <div class="user-info-grid" id="conv-info-grid"></div>
+    <div id="conv-reading-block"></div>
+    <div class="detail-label">消息记录</div>
+    <div class="detail-block" id="conv-msg-list" style="max-height:320px;overflow-y:auto;"></div>
+    <div class="admin-form-actions">
+      <button class="admin-btn ghost" onclick="closeConversationModal()">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-container" id="toast-container"></div>
 
 <script src="js/api.js"></script>
 <script src="js/main.js"></script>

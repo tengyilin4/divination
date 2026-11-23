@@ -33,12 +33,14 @@ function run(cmd, opts = {}) {
 
 function copyDir(src, dest) {
   if (!fs.existsSync(src)) return false;
+  if (fs.statSync(src).isFile()) {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(src, dest);
+    return true;
+  }
   fs.mkdirSync(dest, { recursive: true });
   for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
-    const s = path.join(src, entry.name);
-    const d = path.join(dest, entry.name);
-    if (entry.isDirectory()) copyDir(s, d);
-    else fs.copyFileSync(s, d);
+    copyDir(path.join(src, entry.name), path.join(dest, entry.name));
   }
   return true;
 }
@@ -63,6 +65,7 @@ if (newApiJs === apiJs) {
 // ---------- 2. 复制前端文件到 www/ ----------
 console.log('\n=== 第 2 步：同步前端文件到 www/ ===');
 const wwwDir = path.join(__dirname, 'www');
+fs.rmSync(wwwDir, { recursive: true, force: true });
 fs.mkdirSync(wwwDir, { recursive: true });
 
 const itemsToCopy = [
@@ -93,7 +96,7 @@ const androidDir = path.join(__dirname, 'android');
 // Windows 用 gradlew.bat，其他系统用 ./gradlew
 const isWindows = process.platform === 'win32';
 const gradleCmd = isWindows
-  ? 'gradlew.bat assembleDebug'
+  ? '.\\gradlew.bat assembleDebug'
   : './gradlew assembleDebug';
 
 try {

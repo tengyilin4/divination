@@ -1,11 +1,11 @@
 /* ========== 后端 API 封装 ========== */
 
-/* ========== 后端地址配置（部署时只需改这里）========== */
-// 本地开发：留空，自动使用 /api
-// 部署到 Netlify 后：填你的后端地址，例如 https://xxx.onrender.com/api
-const BACKEND_URL = '';
-
-const API_BASE = BACKEND_URL || '/api';
+/* ========== 后端地址配置 ========== */
+// 本地开发访问（localhost:5001）自动走本地后端 /api
+// 其他环境（APK / 部署到 Netlify / 远程）走下面的远程后端
+const BACKEND_URL = 'http://8.136.153.12:5001/api';
+const isLocalDev = ['localhost', '127.0.0.1'].includes(location.hostname) && location.port === '5001';
+const API_BASE = isLocalDev ? '/api' : BACKEND_URL;
 
 // Token 管理
 const Auth = {

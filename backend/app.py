@@ -22,7 +22,9 @@ from models import (
     get_db, hash_password, log_ai_usage,
     create_conversation, get_conversation, add_message,
     get_messages, list_conversations, update_conversation_context,
-    get_fortune_cache, save_fortune_cache
+    get_fortune_cache, save_fortune_cache,
+    validate_password, record_login_attempt, count_login_failures,
+    clear_login_attempts
 )
 from auth import generate_token, login_required, admin_required
 from bazi_engine import calculate_bazi
@@ -98,13 +100,22 @@ def register():
         return jsonify({"success": False, "error": "用户名和密码不能为空"}), 400
     if len(username) < 2 or len(username) > 20:
         return jsonify({"success": False, "error": "用户名长度需在 2-20 个字符之间"}), 400
-    if len(password) < 6:
-        return jsonify({"success": False, "error": "密码长度至少 6 位"}), 400
+    ok, msg = validate_password(password)
+    if not ok:
+        return jsonify({"success": False, "error": msg}), 400
 
     if create_user(username, password):
         return jsonify({"success": True, "message": "注册成功"})
     else:
         return jsonify({"success": False, "error": "该用户名已被注册"}), 400
+
+
+def _client_ip():
+    """获取客户端真实 IP（兼容反向代理）"""
+    fwd = request.headers.get("X-Forwarded-For", "")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return request.remote_addr or ""
 
 
 @app.route("/api/login", methods=["POST"])
@@ -116,8 +127,13 @@ def login():
     username = data.get("username", "").strip()
     password = data.get("password", "").strip()
 
+    # 防暴力破解：15 分钟内失败 5 次即锁定
+    if count_login_failures(username) >= 5:
+        return jsonify({"success": False, "error": "登录尝试过多，请 15 分钟后再试"}), 429
+
     user = verify_user(username, password)
     if user:
+        clear_login_attempts(username)
         token = generate_token(user["id"], user["username"], user.get("role", "user"))
         return jsonify({
             "success": True,
@@ -125,6 +141,7 @@ def login():
             "user": user
         })
     else:
+        record_login_attempt(username, _client_ip())
         return jsonify({"success": False, "error": "用户名或密码错误"}), 401
 
 
@@ -167,8 +184,9 @@ def change_password():
     if not old_password or not new_password:
         return jsonify({"success": False, "error": "请填写完整"}), 400
 
-    if len(new_password) < 6:
-        return jsonify({"success": False, "error": "新密码至少6位"}), 400
+    ok, msg = validate_password(new_password)
+    if not ok:
+        return jsonify({"success": False, "error": msg}), 400
 
     # 验证旧密码
     user = verify_user(request.current_user["username"], old_password)

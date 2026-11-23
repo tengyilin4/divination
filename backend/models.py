@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import re
 import sqlite3
 
 DB_PATH = os.environ.get(
@@ -114,9 +115,35 @@ def init_db():
         )
     """)
 
+    # 登录失败记录（防暴力破解）
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS login_attempts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
+            ip TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+    # 管理员操作审计日志
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS admin_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            admin_id INTEGER NOT NULL,
+            admin_name TEXT NOT NULL,
+            action TEXT NOT NULL,
+            target TEXT NOT NULL DEFAULT '',
+            detail TEXT NOT NULL DEFAULT '',
+            ip TEXT NOT NULL DEFAULT '',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_readings_user ON readings(user_id, created_at)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, id)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_ai_usage_time ON ai_usage(created_at)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_login_attempts_user ON login_attempts(username, created_at)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_admin_logs_time ON admin_logs(created_at)")
 
     conn.commit()
     conn.close()
@@ -126,6 +153,17 @@ def hash_password(password):
     """SHA256 + 盐值哈希"""
     salted = password + PASSWORD_SALT
     return hashlib.sha256(salted.encode()).hexdigest()
+
+
+def validate_password(password):
+    """密码强度校验：至少 8 位，且同时包含字母和数字"""
+    if len(password) < 8:
+        return False, "密码至少需要 8 位"
+    if not re.search(r"[A-Za-z]", password):
+        return False, "密码需包含至少一个字母"
+    if not re.search(r"\d", password):
+        return False, "密码需包含至少一个数字"
+    return True, ""
 
 
 # ==================== 用户 ====================
@@ -207,6 +245,163 @@ def reset_user_password(user_id, new_password):
     conn.commit()
     conn.close()
     return cursor.rowcount > 0
+
+
+# ==================== 登录防暴力破解 ====================
+def record_login_attempt(username, ip=""):
+    conn = get_db()
+    conn.execute(
+        "INSERT INTO login_attempts (username, ip) VALUES (?, ?)", (username, ip)
+    )
+    # 清理 2 小时前的旧记录，避免表无限增长
+    conn.execute("DELETE FROM login_attempts WHERE created_at < datetime('now', '-2 hours')")
+    conn.commit()
+    conn.close()
+
+
+def count_login_failures(username, minutes=15):
+    conn = get_db()
+    row = conn.execute(
+        """SELECT COUNT(*) AS c FROM login_attempts
+           WHERE username = ? AND created_at >= datetime('now', ?)""",
+        (username, f"-{minutes} minutes"),
+    ).fetchone()
+    conn.close()
+    return row["c"]
+
+
+def clear_login_attempts(username):
+    conn = get_db()
+    conn.execute("DELETE FROM login_attempts WHERE username = ?", (username,))
+    conn.commit()
+    conn.close()
+
+
+def list_login_attempts(keyword="", page=1, page_size=20):
+    conn = get_db()
+    if keyword:
+        like = f"%{keyword}%"
+        rows = conn.execute(
+            """SELECT * FROM login_attempts WHERE username LIKE ?
+               ORDER BY id DESC LIMIT ? OFFSET ?""",
+            (like, page_size, (page - 1) * page_size),
+        ).fetchall()
+        total = conn.execute(
+            "SELECT COUNT(*) AS c FROM login_attempts WHERE username LIKE ?", (like,)
+        ).fetchone()["c"]
+    else:
+        rows = conn.execute(
+            "SELECT * FROM login_attempts ORDER BY id DESC LIMIT ? OFFSET ?",
+            (page_size, (page - 1) * page_size),
+        ).fetchall()
+        total = conn.execute("SELECT COUNT(*) AS c FROM login_attempts").fetchone()["c"]
+    conn.close()
+    return [dict(r) for r in rows], total
+
+
+def clear_all_login_attempts():
+    conn = get_db()
+    conn.execute("DELETE FROM login_attempts")
+    conn.commit()
+    conn.close()
+
+
+def login_attempts_summary():
+    conn = get_db()
+    total = conn.execute("SELECT COUNT(*) AS c FROM login_attempts").fetchone()["c"]
+    recent = conn.execute(
+        "SELECT COUNT(*) AS c FROM login_attempts WHERE created_at >= datetime('now', '-15 minutes')"
+    ).fetchone()["c"]
+    conn.close()
+    return {"total": total, "recent": recent}
+
+
+def get_user_detail(user_id):
+    conn = get_db()
+    user = conn.execute(
+        """SELECT id, username, role, status, birth_date, created_at
+           FROM users WHERE id = ?""",
+        (user_id,),
+    ).fetchone()
+    if not user:
+        conn.close()
+        return None
+    reading_count = conn.execute(
+        "SELECT COUNT(*) AS c FROM readings WHERE user_id = ?", (user_id,)
+    ).fetchone()["c"]
+    last = conn.execute(
+        "SELECT created_at FROM readings WHERE user_id = ? ORDER BY id DESC LIMIT 1",
+        (user_id,),
+    ).fetchone()
+    conn.close()
+    detail = dict(user)
+    detail["reading_count"] = reading_count
+    detail["last_reading_at"] = last["created_at"] if last else None
+    return detail
+
+
+def list_readings_by_user(user_id, page=1, page_size=20):
+    conn = get_db()
+    rows = conn.execute(
+        """SELECT id, type, input_data, result, created_at FROM readings
+           WHERE user_id = ? ORDER BY id DESC LIMIT ? OFFSET ?""",
+        (user_id, page_size, (page - 1) * page_size),
+    ).fetchall()
+    total = conn.execute(
+        "SELECT COUNT(*) AS c FROM readings WHERE user_id = ?", (user_id,)
+    ).fetchone()["c"]
+    conn.close()
+    return [dict(r) for r in rows], total
+
+
+def find_users_for_cleanup(keywords=None, start_date="", end_date="", no_readings=False):
+    """按规则筛选可清理用户（排除管理员），返回用户及其解读记录数"""
+    clauses = ["role != 'admin'"]
+    params = []
+    if keywords:
+        kw_clauses = []
+        for kw in keywords:
+            kw = (kw or "").strip()
+            if kw:
+                kw_clauses.append("username LIKE ?")
+                params.append(f"%{kw}%")
+        if kw_clauses:
+            clauses.append("(" + " OR ".join(kw_clauses) + ")")
+    if start_date:
+        clauses.append("created_at >= ?")
+        params.append(start_date)
+    if end_date:
+        clauses.append("created_at <= ?")
+        params.append(end_date + " 23:59:59")
+    where = " AND ".join(clauses)
+    conn = get_db()
+    rows = conn.execute(
+        f"""SELECT id, username, created_at,
+                   (SELECT COUNT(*) FROM readings r WHERE r.user_id = u.id) AS reading_count
+            FROM users u WHERE {where} ORDER BY u.id DESC""",
+        params,
+    ).fetchall()
+    conn.close()
+    result = [dict(r) for r in rows]
+    if no_readings:
+        result = [u for u in result if u["reading_count"] == 0]
+    return result
+
+
+def delete_users_cleanup(user_ids):
+    """删除指定用户（排除管理员），级联清理其解读/会话。返回删除用户数"""
+    if not user_ids:
+        return 0
+    placeholders = ",".join("?" * len(user_ids))
+    conn = get_db()
+    cur = conn.execute(
+        f"DELETE FROM users WHERE id IN ({placeholders}) AND role != 'admin'",
+        user_ids,
+    )
+    deleted = cur.rowcount
+    conn.commit()
+    conn.close()
+    return deleted
 
 
 def list_users(keyword="", page=1, page_size=20):
@@ -362,6 +557,40 @@ def admin_delete_reading(reading_id):
     return cursor.rowcount > 0
 
 
+def export_all_readings(reading_type="", keyword=""):
+    """按筛选条件导出全部解读记录（管理员用）"""
+    clauses, params = [], []
+    if reading_type:
+        clauses.append("r.type = ?")
+        params.append(reading_type)
+    if keyword:
+        clauses.append("(r.input_data LIKE ? OR r.result LIKE ? OR u.username LIKE ?)")
+        like = f"%{keyword}%"
+        params.extend([like, like, like])
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    conn = get_db()
+    rows = conn.execute(
+        f"""SELECT r.id, u.username, r.type, r.input_data, r.result, r.created_at
+            FROM readings r JOIN users u ON u.id = r.user_id
+            {where} ORDER BY r.id DESC""",
+        params,
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def admin_get_reading(reading_id):
+    conn = get_db()
+    row = conn.execute(
+        """SELECT r.id, r.type, r.input_data, r.result, r.created_at, u.username
+           FROM readings r JOIN users u ON u.id = r.user_id
+           WHERE r.id = ?""",
+        (reading_id,),
+    ).fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
 # ==================== 对话 ====================
 def create_conversation(user_id, title="新的对话", context_type="", context_id=None):
     conn = get_db()
@@ -435,6 +664,44 @@ def list_conversations(user_id, limit=20):
     return [dict(r) for r in rows]
 
 
+def list_all_conversations(keyword="", page=1, page_size=20):
+    """管理员查看全部会话列表（含用户与消息数）"""
+    clauses, params = [], []
+    if keyword:
+        clauses.append("(u.username LIKE ? OR c.title LIKE ?)")
+        like = f"%{keyword}%"
+        params.extend([like, like])
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    conn = get_db()
+    rows = conn.execute(
+        f"""SELECT c.id, c.title, c.updated_at, c.context_type, c.context_id,
+                   (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count,
+                   u.username
+            FROM conversations c JOIN users u ON u.id = c.user_id
+            {where} ORDER BY c.updated_at DESC LIMIT ? OFFSET ?""",
+        (*params, page_size, (page - 1) * page_size),
+    ).fetchall()
+    total = conn.execute(
+        f"""SELECT COUNT(*) AS c FROM conversations c
+            JOIN users u ON u.id = c.user_id {where}""",
+        params,
+    ).fetchone()["c"]
+    conn.close()
+    return [dict(r) for r in rows], total
+
+
+def admin_get_messages(conversation_id, limit=200):
+    """管理员查看会话消息流（含时间）"""
+    conn = get_db()
+    rows = conn.execute(
+        """SELECT role, content, created_at FROM messages
+           WHERE conversation_id = ? ORDER BY id ASC LIMIT ?""",
+        (conversation_id, limit),
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
 # ==================== 每日运势缓存 ====================
 def get_fortune_cache(sign, date):
     conn = get_db()
@@ -466,6 +733,50 @@ def log_ai_usage(user_id, endpoint):
     conn.close()
 
 
+def list_ai_usage(keyword="", endpoint="", days=None, page=1, page_size=20):
+    clauses, params = [], []
+    if keyword:
+        clauses.append("u.username LIKE ?")
+        params.append(f"%{keyword}%")
+    if endpoint:
+        clauses.append("a.endpoint = ?")
+        params.append(endpoint)
+    if days:
+        clauses.append("a.created_at >= datetime('now', ?)")
+        params.append(f"-{int(days)} days")
+    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    conn = get_db()
+    rows = conn.execute(
+        f"""SELECT a.id, a.endpoint, a.created_at, u.username
+            FROM ai_usage a LEFT JOIN users u ON u.id = a.user_id
+            {where} ORDER BY a.id DESC LIMIT ? OFFSET ?""",
+        (*params, page_size, (page - 1) * page_size),
+    ).fetchall()
+    total = conn.execute(
+        f"""SELECT COUNT(*) AS c FROM ai_usage a
+            LEFT JOIN users u ON u.id = a.user_id {where}""",
+        params,
+    ).fetchone()["c"]
+    conn.close()
+    return [dict(r) for r in rows], total
+
+
+def ai_usage_summary():
+    conn = get_db()
+    total = conn.execute("SELECT COUNT(*) AS c FROM ai_usage").fetchone()["c"]
+    today = conn.execute(
+        "SELECT COUNT(*) AS c FROM ai_usage WHERE date(created_at) = date('now')"
+    ).fetchone()["c"]
+    week = conn.execute(
+        "SELECT COUNT(*) AS c FROM ai_usage WHERE created_at >= datetime('now', '-6 days')"
+    ).fetchone()["c"]
+    endpoints = [dict(r) for r in conn.execute(
+        "SELECT endpoint, COUNT(*) AS count FROM ai_usage GROUP BY endpoint ORDER BY count DESC"
+    ).fetchall()]
+    conn.close()
+    return {"total": total, "today": today, "week": week, "endpoints": endpoints}
+
+
 def get_stats():
     conn = get_db()
     today = conn.execute(
@@ -476,6 +787,9 @@ def get_stats():
     total_ai = conn.execute("SELECT COUNT(*) AS c FROM ai_usage").fetchone()["c"]
     today_ai = conn.execute(
         "SELECT COUNT(*) AS c FROM ai_usage WHERE date(created_at) = date('now')"
+    ).fetchone()["c"]
+    week_new_users = conn.execute(
+        "SELECT COUNT(*) AS c FROM users WHERE created_at >= date('now', '-6 days')"
     ).fetchone()["c"]
 
     by_type = [dict(r) for r in conn.execute(
@@ -505,11 +819,48 @@ def get_stats():
         "total_readings": total_readings,
         "total_ai": total_ai,
         "today_ai": today_ai,
+        "week_new_users": week_new_users,
         "by_type": by_type,
         "daily": daily,
         "daily_users": daily_users,
         "ai_endpoints": ai_endpoints,
     }
+
+
+# ==================== 管理员操作日志 ====================
+def log_admin_action(admin_id, admin_name, action, target="", detail="", ip=""):
+    conn = get_db()
+    conn.execute(
+        """INSERT INTO admin_logs (admin_id, admin_name, action, target, detail, ip)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (admin_id, admin_name, action, target, detail, ip),
+    )
+    conn.commit()
+    conn.close()
+
+
+def list_admin_logs(page=1, page_size=20, keyword=""):
+    conn = get_db()
+    if keyword:
+        like = f"%{keyword}%"
+        cond = "admin_name LIKE ? OR action LIKE ? OR target LIKE ? OR detail LIKE ?"
+        rows = conn.execute(
+            f"""SELECT * FROM admin_logs WHERE {cond}
+                ORDER BY id DESC LIMIT ? OFFSET ?""",
+            (like, like, like, like, page_size, (page - 1) * page_size),
+        ).fetchall()
+        total = conn.execute(
+            f"SELECT COUNT(*) AS c FROM admin_logs WHERE {cond}",
+            (like, like, like, like),
+        ).fetchone()["c"]
+    else:
+        rows = conn.execute(
+            "SELECT * FROM admin_logs ORDER BY id DESC LIMIT ? OFFSET ?",
+            (page_size, (page - 1) * page_size),
+        ).fetchall()
+        total = conn.execute("SELECT COUNT(*) AS c FROM admin_logs").fetchone()["c"]
+    conn.close()
+    return [dict(r) for r in rows], total
 
 
 # 启动时初始化
