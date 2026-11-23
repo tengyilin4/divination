@@ -42,8 +42,8 @@ def clean_db():
 
 @pytest.fixture()
 def auth_headers(client):
-    client.post("/api/register", json={"username": "tester", "password": "123456"})
-    res = client.post("/api/login", json={"username": "tester", "password": "123456"})
+    client.post("/api/register", json={"username": "tester", "password": "test123456"})
+    res = client.post("/api/login", json={"username": "tester", "password": "test123456"})
     token = res.get_json()["token"]
     return {"Authorization": f"Bearer {token}"}
 

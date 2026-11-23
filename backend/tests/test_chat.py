@@ -149,8 +149,8 @@ def test_chat_history_forbidden_for_other_user(client, auth_headers, monkeypatch
     res = client.post("/api/ai/chat", json={"message": "你好"}, headers=auth_headers)
     conversation_id = res.headers["X-Conversation-Id"]
 
-    client.post("/api/register", json={"username": "other", "password": "123456"})
-    login = client.post("/api/login", json={"username": "other", "password": "123456"})
+    client.post("/api/register", json={"username": "other", "password": "test123456"})
+    login = client.post("/api/login", json={"username": "other", "password": "test123456"})
     other_headers = {"Authorization": f"Bearer {login.get_json()['token']}"}
 
     res = client.get(f"/api/chat/history?conversation_id={conversation_id}",

@@ -60,8 +60,8 @@ def test_favorite_other_user_record(client, auth_headers):
     _add(client, auth_headers, "解梦", "梦见猫", "猫代表直觉")
     reading_id = client.get("/api/history", headers=auth_headers).get_json()["readings"][0]["id"]
 
-    client.post("/api/register", json={"username": "other2", "password": "123456"})
-    login = client.post("/api/login", json={"username": "other2", "password": "123456"})
+    client.post("/api/register", json={"username": "other2", "password": "test123456"})
+    login = client.post("/api/login", json={"username": "other2", "password": "test123456"})
     other = {"Authorization": f"Bearer {login.get_json()['token']}"}
 
     res = client.put(f"/api/history/{reading_id}/favorite",

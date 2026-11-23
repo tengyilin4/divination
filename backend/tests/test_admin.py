@@ -20,7 +20,7 @@ def test_admin_stats(client, admin_headers):
 
 
 def test_admin_users_list(client, admin_headers):
-    client.post("/api/register", json={"username": "alice", "password": "123456"})
+    client.post("/api/register", json={"username": "alice", "password": "test123456"})
     res = client.get("/api/admin/users", headers=admin_headers)
     data = res.get_json()
     assert data["success"] is True
@@ -35,15 +35,15 @@ def test_admin_cannot_disable_self(client, admin_headers):
 
 
 def test_admin_disable_user(client, admin_headers):
-    client.post("/api/register", json={"username": "bob", "password": "123456"})
-    login = client.post("/api/login", json={"username": "bob", "password": "123456"})
+    client.post("/api/register", json={"username": "bob", "password": "test123456"})
+    login = client.post("/api/login", json={"username": "bob", "password": "test123456"})
     bob_id = login.get_json()["user"]["id"]
 
     res = client.put(f"/api/admin/users/{bob_id}/status",
                      json={"status": "disabled"}, headers=admin_headers)
     assert res.status_code == 200
 
-    res = client.post("/api/login", json={"username": "bob", "password": "123456"})
+    res = client.post("/api/login", json={"username": "bob", "password": "test123456"})
     assert res.status_code == 401
 
 
