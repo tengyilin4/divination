@@ -9,7 +9,7 @@ import sys
 import paramiko
 
 HOST = "8.136.153.12"
-USER = "root"
+USER = os.environ.get("GXS_USER", "root")
 PWD = os.environ.get("GXS_PWD", "")
 
 
