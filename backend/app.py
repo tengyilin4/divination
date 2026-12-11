@@ -555,21 +555,27 @@ def zodiac_analysis():
     if not sign:
         return jsonify({"success": False, "error": "缺少星座信息"}), 400
 
+    date_line = _china_date_line()
+
     messages = [
         {
             "role": "system",
             "content": f"""你是一位专业的星座分析师，精通西方占星学。请根据用户的星座信息，给出详细、生动且个性化的分析。
 
+当前时间：今天是 {date_line}（北京时间）。
+
 要求：
 1. 分析要有针对性，结合具体星座的特点
 2. 语言生动有趣，像朋友在聊天
 3. 给出实用的生活建议
-4. 使用简洁的 Markdown 排版（## 标题、**重点**、- 列表）增强可读性
-5. 用空行分段，结构清晰"""
+4. 涉及"今日/本周/本月"的判断必须基于上面的当前时间，禁止写出与当前时间不符的日期或月份
+5. 不要编造星象位置（如"月亮运行至某某星座"），若无法确认实时天象，就基于星座特质和季节分析，或不提高星象
+6. 使用简洁的 Markdown 排版（## 标题、**重点**、- 列表）增强可读性
+7. 用空行分段，结构清晰"""
         },
         {
             "role": "user",
-            "content": f"我的星座是{sign}，出生日期是{birth_date}，元素属性是{element}。请从以下方面详细分析：\n1. 性格特质与天赋潜能\n2. 今日运势（爱情、事业、财运、健康）\n3. 本周需要注意的事项\n4. 给这个星座的开运建议"
+            "content": f"我的星座是{sign}，出生日期是{birth_date}，元素属性是{element}。今天是 {date_line}，请从以下方面详细分析：\n1. 性格特质与天赋潜能\n2. 今日运势（爱情、事业、财运、健康）\n3. 本周需要注意的事项\n4. 给这个星座的开运建议"
         }
     ]
 
@@ -798,8 +804,12 @@ def ai_chat():
     elif data.get("context"):
         context = "\n\n背景信息：\n" + str(data["context"])[:2000]
 
+    date_ctx = (
+        f"当前时间：今天是 {_china_date_line()}（北京时间）。"
+        "涉及日期、星期以及“今天/本周/本月”的判断必须以此为准，禁止编造日期。\n\n"
+    )
     history = get_messages(conversation_id, limit=20)
-    messages = [{"role": "system", "content": system + context}] + history
+    messages = [{"role": "system", "content": date_ctx + system + context}] + history
 
     def save_reply(full_text):
         # 跳转标记只用于前端渲染按钮，落库时清理
@@ -1086,6 +1096,12 @@ FORTUNE_SCORE_RANGE = {
 
 def _china_now():
     return datetime.now(timezone(timedelta(hours=8)))
+
+
+def _china_date_line():
+    """返回北京时间的中文日期描述，如：2026年12月08日，星期二"""
+    now = _china_now()
+    return f"{now:%Y年%m月%d日}，星期{'一二三四五六日'[now.weekday()]}"
 
 
 def _china_today():

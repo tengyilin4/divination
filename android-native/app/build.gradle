@@ -4,6 +4,22 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 
+// 签名信息从 local.properties 或环境变量读取，不入库
+// local.properties 已被 .gitignore 忽略，写法：
+//   RELEASE_STORE_FILE=../guanxiang.jks
+//   RELEASE_STORE_PASSWORD=你的密码
+//   RELEASE_KEY_ALIAS=guanxiang
+//   RELEASE_KEY_PASSWORD=你的密码
+def keystoreProps = new Properties()
+def keystorePropsFile = rootProject.file("local.properties")
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+def ksStoreFile = keystoreProps.getProperty("RELEASE_STORE_FILE") ?: System.getenv("RELEASE_STORE_FILE")
+def ksStorePassword = keystoreProps.getProperty("RELEASE_STORE_PASSWORD") ?: System.getenv("RELEASE_STORE_PASSWORD")
+def ksKeyAlias = keystoreProps.getProperty("RELEASE_KEY_ALIAS") ?: System.getenv("RELEASE_KEY_ALIAS") ?: "guanxiang"
+def ksKeyPassword = keystoreProps.getProperty("RELEASE_KEY_PASSWORD") ?: System.getenv("RELEASE_KEY_PASSWORD")
+
 android {
     namespace 'com.guanxiang.app'
     compileSdk 37
@@ -20,10 +36,12 @@ android {
 
     signingConfigs {
         release {
-            storeFile file("../guanxiang.jks")
-            storePassword "guanxiang2026"
-            keyAlias "guanxiang"
-            keyPassword "guanxiang2026"
+            if (ksStoreFile && ksStorePassword) {
+                storeFile file(ksStoreFile)
+                storePassword ksStorePassword
+                keyAlias ksKeyAlias
+                keyPassword ksKeyPassword
+            }
         }
     }
 
@@ -33,7 +51,10 @@ android {
         }
         release {
             minifyEnabled false
-            signingConfig signingConfigs.release
+            // 本地有签名配置时才用 release 签名，否则回退到默认签名，保证他人 clone 后能直接构建
+            if (ksStoreFile && ksStorePassword) {
+                signingConfig signingConfigs.release
+            }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }

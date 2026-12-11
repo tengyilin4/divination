@@ -54,6 +54,10 @@ android-native/.kotlin/
 android-native/app/build/
 android-native/local.properties
 
+# ===== Android 签名密钥：绝不入库 =====
+*.jks
+*.keystore
+
 # ===== 截图 =====
 截图/
 tools/*.png
