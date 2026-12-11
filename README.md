@@ -16,10 +16,13 @@
 </p>
 
 <p align="center">
+  <a href="http://8.136.153.12:5001"><b>🌐 在线体验</b></a> ·
   <a href="docs/demo.mp4">▶️ 演示视频（2 分 09 秒）</a> ·
   <a href="docs/architecture.md">📐 架构文档</a> ·
   <a href="ANDROID-NATIVE.md">📱 安卓客户端说明</a>
 </p>
+
+> 在线 Demo 部署于阿里云 ECS（`http://8.136.153.12:5001`）。AI 功能需消耗 API 额度，请勿压测。
 
 ---
 
